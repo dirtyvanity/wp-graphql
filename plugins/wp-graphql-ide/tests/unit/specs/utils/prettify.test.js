@@ -30,7 +30,11 @@ describe('prettifyGraphQL', () => {
 				.split('\n')
 				.map((line) => line.trim())
 				.filter((line) => line.startsWith('#'));
-		const out = await prettifyGraphQL(WELCOME_QUERY);
+		// The welcome text is comments only, which doesn't parse on its
+		// own; prettify it ahead of a query, as the editor holds it.
+		const query = `${WELCOME_QUERY}\n{posts{nodes{id}}}`;
+		const out = await prettifyGraphQL(query);
+		expect(out).toContain('  posts {');
 		expect(comments(out)).toEqual(comments(WELCOME_QUERY));
 		expect(comments(out).length).toBeGreaterThan(3);
 	});
@@ -119,5 +123,16 @@ describe('prettifyQuery action', () => {
 			}
 		);
 		expect(calls).toEqual([]);
+	});
+
+	it('does not overwrite JSON panes edited while Prettier loads', async () => {
+		const calls = await run(
+			{ query: '{a}', variables: '{"first":1}', headers: '{"X-A":"1"}' },
+			(state) => {
+				state.variables = '{"first":2}';
+				state.headers = '{"X-A":"2"}';
+			}
+		);
+		expect(calls).toEqual([['query', '{\n  a\n}']]);
 	});
 });
