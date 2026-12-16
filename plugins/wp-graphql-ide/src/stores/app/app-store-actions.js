@@ -16,6 +16,7 @@ import {
 } from '../../api/documents';
 import { getPreferences, setPreference } from '../../api/preferences';
 import { computeOperationHash } from '../../utils/operation-hash';
+import { prettifyGraphQL, prettifyJSON } from '../../utils/prettify';
 
 const VALID_SORT_MODES = ['manual', 'title_asc', 'modified_desc', 'status'];
 
@@ -64,25 +65,37 @@ const actions = {
 			schema,
 		};
 	},
-	prettifyQuery: (query) => {
-		let editedQuery = query;
-		try {
-			editedQuery = print(parse(editedQuery));
-		} catch (error) {
-			// Unparseable input — pass the original through unchanged so
-			// the user keeps what they typed and the editor's lint
-			// surfaces the real error.
-			console.warn(
-				'prettifyQuery: input is not parseable GraphQL',
-				error
-			);
-		}
-
-		return {
-			type: 'SET_QUERY',
-			query: editedQuery,
-		};
-	},
+	/**
+	 * Prettify the query, keeping its comments, and the variables and
+	 * headers panes as two-space JSON. A pane that doesn't parse is
+	 * left as it is.
+	 *
+	 * @param {string} query The query to format.
+	 */
+	prettifyQuery:
+		(query) =>
+		async ({ dispatch, select: sel }) => {
+			const before = sel.getQuery();
+			const variables = sel.getVariables();
+			const headers = sel.getHeaders();
+			const formatted = await prettifyGraphQL(query);
+			// Prettier loads asynchronously on first use: don't overwrite
+			// an edit the user made while it was loading.
+			if (sel.getQuery() === before) {
+				dispatch.setQuery(formatted);
+			}
+			const nextVariables = prettifyJSON(variables);
+			if (
+				nextVariables !== variables &&
+				sel.getVariables() === variables
+			) {
+				dispatch.setVariables(nextVariables);
+			}
+			const nextHeaders = prettifyJSON(headers);
+			if (nextHeaders !== headers && sel.getHeaders() === headers) {
+				dispatch.setHeaders(nextHeaders);
+			}
+		},
 	mergeQuery: (query) => {
 		const documentAst = parse(query);
 		const schema = select('wpgraphql-ide/app').schema();

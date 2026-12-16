@@ -80,20 +80,59 @@ test.describe('Keyboard shortcuts', () => {
 		await typeQuery(page, '{posts{nodes{id title}}}');
 		await pressMod(page, 'Shift+P');
 
-		// `print()` formats on multiple lines with indentation. We don't
-		// pin the exact whitespace (that's a `graphql-js` concern) — we
-		// just require it stop being a single dense line.
-		const value = await readQuery(page);
-		expect(value.split('\n').length).toBeGreaterThan(1);
-		expect(value).toMatch(/posts/);
+		// Prettier formats on multiple lines with indentation. We don't
+		// pin the exact whitespace here — we just require it stop being
+		// a single dense line. Prettier loads on first use, so wait.
+		await expect
+			.poll(async () => (await readQuery(page)).split('\n').length)
+			.toBeGreaterThan(1);
+		expect(await readQuery(page)).toMatch(/posts/);
+	});
+
+	test('Mod+Shift+P keeps comments and formats the JSON panes', async ({
+		page,
+	}) => {
+		// Issue 4832: `print(parse())` dropped every `#` comment and left
+		// the variables and headers panes untouched.
+		await page.evaluate(() => {
+			const app = window.wp.data.dispatch('wpgraphql-ide/app');
+			app.setQuery('# keep me\n{posts{nodes{ # the id\nid}}}');
+			app.setVariables('{"first":1}');
+			app.setHeaders('{"X-Test":"1"');
+		});
+		await page.locator(selectors.graphqlEditorContent).first().click();
+		await pressMod(page, 'Shift+P');
+
+		const read = () =>
+			page.evaluate(() => {
+				const app = window.wp.data.select('wpgraphql-ide/app');
+				return {
+					query: app.getQuery(),
+					variables: app.getVariables(),
+					headers: app.getHeaders(),
+				};
+			});
+		await expect
+			.poll(async () => (await read()).variables)
+			.toBe('{\n  "first": 1\n}');
+		const after = await read();
+		expect(after.query).toBe(
+			'# keep me\n{\n  posts {\n    nodes {\n      # the id\n      id\n    }\n  }\n}'
+		);
+		// Headers that don't parse are left as they were.
+		expect(after.headers).toBe('{"X-Test":"1"');
 	});
 
 	test('Mod+Shift+P is a no-op on unparseable input', async ({ page }) => {
-		// The store action wraps `print(parse())` in try/catch and passes
-		// the input through unchanged on parse failure (warns to console).
+		// The formatter passes the input through unchanged on a parse
+		// failure (warns to console).
 		const broken = '{ posts { ';
 		await typeQuery(page, broken);
+		const warned = page.waitForEvent('console', (msg) =>
+			msg.text().includes('prettifyQuery')
+		);
 		await pressMod(page, 'Shift+P');
+		await warned;
 
 		const value = await readQuery(page);
 		expect(value).toContain('posts');
